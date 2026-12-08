@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Abou Yasser Ai</title>
+    <link rel="manifest" href="manifest.json">
+    <meta name="theme-color" content="#0f172a">
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; }
+        body { background: #0f172a; color: #f8fafc; display: flex; flex-direction: column; height: 100dvh; overflow: hidden; }
+        header { background: #1e293b; padding: 15px; text-align: center; border-bottom: 1px solid #334155; display: flex; justify-content: space-between; align-items: center; }
+        header h1 { font-size: 1.2rem; color: #38bdf8; }
+        #installBtn { background: #2563eb; color: white; border: none; padding: 6px 12px; border-radius: 8px; cursor: pointer; display: none; font-size: 0.85rem; }
+        #chat-box { flex: 1; overflow-y: auto; padding: 15px; display: flex; flex-direction: column; gap: 12px; }
+        .msg { max-width: 82%; padding: 12px 16px; border-radius: 16px; line-height: 1.5; word-wrap: break-word; font-size: 0.95rem; }
+        .user { background: #2563eb; align-self: flex-start; border-bottom-right-radius: 4px; }
+        .ai { background: #1e293b; align-self: flex-end; border-bottom-left-radius: 4px; border: 1px solid #334155; }
+        .msg img { max-width: 100%; border-radius: 10px; margin-top: 8px; display: block; }
+        #preview-area { display: none; padding: 8px 15px; background: #1e293b; border-top: 1px solid #334155; align-items: center; gap: 10px; }
+        #preview-area span { font-size: 0.85rem; color: #38bdf8; flex: 1; }
+        #input-area { background: #1e293b; padding: 10px; display: flex; gap: 8px; align-items: center; border-top: 1px solid #334155; }
+        input[type="text"] { flex: 1; padding: 12px; border-radius: 20px; border: 1px solid #334155; background: #0f172a; color: white; outline: none; font-size: 1rem; }
+        button.icon-btn { background: #334155; color: white; border: none; width: 42px; height: 42px; border-radius: 50%; cursor: pointer; font-size: 1.1rem; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+        button.send-btn { background: #2563eb; }
+        #camera-modal { display: none; position: fixed; inset: 0; background: black; z-index: 100; flex-direction: column; justify-content: space-between; }
+        video { width: 100%; height: 80%; object-fit: cover; }
+        .cam-controls { display: flex; justify-content: space-around; padding: 20px; background: #0f172a; }
+    </style>
+</head>
+<body>
+
+
+<header>
+    <h1>🤖 Abou Yasser Ai</h1>
+    <button id="installBtn">📲 تثبيت التطبيق</button>
+</header>
+
+
+<div id="chat-box">
+    <div class="msg ai">أهلاً يا صاحبي! منور الدنيا.. أنا Abou Yasser Ai، تحت أمرك في أي حاجة. ابعتلي ملفات، صورلي بالكاميرا، أو قولي "ارسم كذا" وهظبطك فوراً! 😎</div>
+</div>
+
+
+<div id="preview-area">
+    <span id="file-name">تم إرفاق ملف</span>
+    <button onclick="clearAttachment()" style="background:none;border:none;color:#ef4444;cursor:pointer;">✖ إلغاء</button>
+</div>
+
+
+<div id="input-area">
+    <input type="file" id="file-input" hidden accept="image/*,.pdf,.txt,.csv">
+    <button class="icon-btn" onclick="document.getElementById('file-input').click()" title="إرسال ملف أو صورة">📎</button>
+    <button class="icon-btn" onclick="openCamera()" title="فتح الكاميرا">📷</button>
+    <input type="text" id="prompt" placeholder="اكتب رسالتك أو قولي ارسم..." onkeypress="if(event.key==='Enter') sendMessage()">
+    <button class="icon-btn send-btn" onclick="sendMessage()">➤</button>
+</div>
+
+
+<div id="camera-modal">
+    <video id="video" autoplay playsinline></video>
+    <div class="cam-controls">
+        <button onclick="closeCamera()" style="padding:10px 20px; border-radius:10px; border:none; background:#ef4444; color:white;">قفل</button>
+        <button onclick="takePhoto()" style="padding:10px 25px; border-radius:10px; border:none; background:#22c55e; color:white; font-weight:bold;">📸 التقط صورة</button>
+    </div>
+    <canvas id="canvas" hidden></canvas>
+</div>
+
+
+<script>
+    const API_KEY = "AQ.Ab8RN6LlSn4Cv3fDPrOe6pPnCb2Rhxmq8NVOtMo31E9ssD52rA";
+
+
+    const SYSTEM_INSTRUCTION = "أنت Abou Yasser Ai، مساعد ذكي مصري جدع وخفيف الدم. بتتكلم باللهجة العامية المصرية فقط كأنك صاحب المستخدم المقرب. ردودك سريعة، ذكية، مختصرة ومفيدة بدون رغي ملوش لازمة.";
+
+
+    let attachedBase64 = null;
+    let attachedMime = null;
+    let videoStream = null;
+
+
+    if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.register('sw.js');
+    }
+
+
+    let deferredPrompt;
+    window.addEventListener('beforeinstallprompt', (e) => {
+        e.preventDefault();
+        deferredPrompt = e;
+        document.getElementById('installBtn').style.display = 'block';
+    });
+
+
+    document.getElementById('installBtn').addEventListener('click', () => {
+        if (deferredPrompt) {
+            deferredPrompt.prompt();
+            deferredPrompt = null;
+        }
+    });
+
+
+    document.getElementById('file-input').addEventListener('change', function(e) {
+        const file = e.target.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = function() {
+            attachedBase64 = reader.result.split(',')[1];
+            attachedMime = file.type;
+            document.getElementById('file-name').innerText = "📎 مرفق: " + file.name;
+            document.getElementById('preview-area').style.display = 'flex';
+        };
+        reader.readAsDataURL(file);
+    });
+
+
+    function clearAttachment() {
+        attachedBase64 = null;
+        attachedMime = null;
+        document.getElementById('file-input').value = "";
+        document.getElementById('preview-area').style.display = 'none';
+    }
+
+
+    async function openCamera() {
+        try {
+            videoStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+            document.getElementById('video').srcObject = videoStream;
+            document.getElementById('camera-modal').style.display = 'flex';
+        } catch (err) {
+            alert("مش قادر أفتح الكاميرا، اتأكد إنك مدي الصلاحية للمتصفح يا صاحبي.");
+        }
+    }
+
+
+    function closeCamera() {
+        if (videoStream) videoStream.getTracks().forEach(track => track.stop());
+        document.getElementById('camera-modal').style.display = 'none';
+    }
+
+
+    function takePhoto() {
+        const video = document.getElementById('video');
+        const canvas = document.getElementById('canvas');
+        canvas.width = video.videoWidth;
+        canvas.height = video.videoHeight;
+        canvas.getContext('2d').drawImage(video, 0, 0);
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.8);
+        attachedBase64 = dataUrl.split(',')[1];
+        attachedMime = "image/jpeg";
+        document.getElementById('file-name').innerText = "📸 صورة من الكاميرا جاهزة للإرسال";
+        document.getElementById('preview-area').style.display = 'flex';
+        closeCamera();
+    }
+
+
+    function addMessage(text, sender, imgUrl = null) {
+        const box = document.getElementById('chat-box');
+        const div = document.createElement('div');
+        div.className = `msg ${sender}`;
+        div.innerText = text;
+        if (imgUrl) {
+            const img = document.createElement('img');
+            img.src = imgUrl;
+            div.appendChild(img);
+        }
+        box.appendChild(div);
+        box.scrollTop = box.scrollHeight;
+        return div;
+    }
+
+
+    async function sendMessage() {
+        const input = document.getElementById('prompt');
+        const text = input.value.trim();
+        if (!text && !attachedBase64) return;
+
+
+        let userImgPreview = attachedMime && attachedMime.startsWith('image/') ? `data:${attachedMime};base64,${attachedBase64}` : null;
+        addMessage(text || "ملف مرفق", 'user', userImgPreview);
+        input.value = '';
+
+
+        const loadingMsg = addMessage("ثواني يا صاحبي بظبطلك الكلام... ⚡", 'ai');
+
+
+        if (text.startsWith("ارسم") || text.startsWith("صمم") || text.includes("صورة ل")) {
+            const translatePrompt = `Translate this image request to a detailed English prompt only: ${text}`;
+            const engDesc = await callGemini(translatePrompt, null, null, false);
+            const imgUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(engDesc)}?width=768&height=768&nologo=true`;
+            loadingMsg.innerText = "عيوني ليك يا صاحبي، اتفضل الصورة اللي طلبتها: 🎨";
+            const img = document.createElement('img');
+            img.src = imgUrl;
+            loadingMsg.appendChild(img);
+            clearAttachment();
+            return;
+        }
+
+
+        const reply = await callGemini(text || "إيه اللي في الملف أو الصورة دي؟ اشرحلي بالمصري.", attachedBase64, attachedMime, true);
+        loadingMsg.innerText = reply;
+        clearAttachment();
+    }
+
+
+    async function callGemini(promptText, base64Data, mimeType, usePersona) {
+        try {
+            const parts = [{ text: promptText }];
+            if (base64Data && mimeType) {
+                parts.push({ inline_data: { mime_type: mimeType, data: base64Data } });
+            }
+
+
+            const body = {
+                contents: [{ parts: parts }],
+                generationConfig: { temperature: 0.7, maxOutputTokens: 800 }
+            };
+
+
+            if (usePersona) {
+                body.systemInstruction = { parts: [{ text: SYSTEM_INSTRUCTION }] };
+            }
+
+
+            const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${API_KEY}`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(body)
+            });
+
+
+            const data = await res.json();
+            return data.candidates[0].content.parts[0].text;
+        } catch (e) {
+            return "معلش يا صاحبي حصلت مشكلة في الشبكة أو مفتاح الـ API، جرب تاني كده!";
+        }
+    }
+</script>
+
+
+</body>
+</html>
+
